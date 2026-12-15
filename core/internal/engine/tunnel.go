@@ -9,13 +9,27 @@ import (
 	"time"
 )
 
-// Tunnel forwards packets between an Android VpnService TUN file
-// descriptor and the MASQUE connection, reconnecting with backoff when
-// the connection drops. The TUN interface stays up across reconnects;
-// packets arriving while disconnected are dropped.
+// PacketDevice is a TUN-like device exchanging raw IP packets: an
+// Android VpnService fd, a Windows Wintun adapter, etc.
+type PacketDevice interface {
+	ReadPacket(buf []byte) (int, error)
+	WritePacket(pkt []byte) (int, error)
+	Close() error
+}
+
+type fdDevice struct{ f *os.File }
+
+func (d fdDevice) ReadPacket(buf []byte) (int, error)  { return d.f.Read(buf) }
+func (d fdDevice) WritePacket(pkt []byte) (int, error) { return d.f.Write(pkt) }
+func (d fdDevice) Close() error                        { return d.f.Close() }
+
+// Tunnel forwards packets between a PacketDevice and the MASQUE
+// connection, reconnecting with backoff when the connection drops. The
+// TUN interface stays up across reconnects; packets arriving while
+// disconnected are dropped.
 type Tunnel struct {
 	cfg  *Config
-	tun  *os.File
+	tun  PacketDevice
 	opts Options
 	log  func(string)
 
@@ -39,14 +53,22 @@ type Tunnel struct {
 // failure). It returns only after the first MASQUE connection is up, so
 // the caller knows immediately whether connecting worked.
 func StartTunnel(cfg *Config, tunFd int, opts Options, logf func(string)) (*Tunnel, error) {
-	opts, err := opts.normalized()
-	if err != nil {
-		return nil, err
-	}
 	tun := os.NewFile(uintptr(tunFd), "tun")
 	if tun == nil {
 		return nil, fmt.Errorf("invalid tun fd %d", tunFd)
 	}
+	return StartTunnelDevice(cfg, fdDevice{tun}, opts, logf)
+}
+
+// StartTunnelDevice is StartTunnel over an arbitrary PacketDevice. It
+// takes ownership of dev (closed by Stop, or on failure).
+func StartTunnelDevice(cfg *Config, dev PacketDevice, opts Options, logf func(string)) (*Tunnel, error) {
+	opts, err := opts.normalized()
+	if err != nil {
+		_ = dev.Close()
+		return nil, err
+	}
+	tun := dev
 	if logf == nil {
 		logf = func(string) {}
 	}
@@ -145,7 +167,7 @@ func (t *Tunnel) tunLoop() {
 	defer t.wg.Done()
 	buf := make([]byte, 16384)
 	for {
-		n, err := t.tun.Read(buf)
+		n, err := t.tun.ReadPacket(buf)
 		if err != nil {
 			if !t.isStopped() {
 				t.log("tun read error: " + err.Error())
@@ -221,7 +243,7 @@ func (t *Tunnel) recvLoop(conn Conn) error {
 		if err != nil {
 			return err
 		}
-		if _, err := t.tun.Write(pkt); err != nil {
+		if _, err := t.tun.WritePacket(pkt); err != nil {
 			if t.isStopped() {
 				return nil
 			}

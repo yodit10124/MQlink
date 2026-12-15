@@ -1,0 +1,223 @@
+//go:build windows
+
+package main
+
+import (
+	_ "embed"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"golang.zx2c4.com/wireguard/tun"
+
+	"github.com/uty/warp-masque-android/core/internal/engine"
+)
+
+//go:embed assets/wintun-amd64.dll
+var wintunAMD64 []byte
+
+//go:embed assets/wintun-arm64.dll
+var wintunARM64 []byte
+
+const adapterName = "MQlink"
+
+// tunDevice adapts wireguard-go's batched TUN API to engine.PacketDevice.
+type tunDevice struct {
+	dev  tun.Device
+	bufs [][]byte
+}
+
+func (d *tunDevice) ReadPacket(buf []byte) (int, error) {
+	sizes := make([]int, 1)
+	bufs := [][]byte{buf}
+	_, err := d.dev.Read(bufs, sizes, 0)
+	if err != nil {
+		return 0, err
+	}
+	return sizes[0], nil
+}
+
+func (d *tunDevice) WritePacket(pkt []byte) (int, error) {
+	_, err := d.dev.Write([][]byte{pkt}, 0)
+	if err != nil {
+		return 0, err
+	}
+	return len(pkt), nil
+}
+
+func (d *tunDevice) Close() error { return d.dev.Close() }
+
+// ensureWintunDLL extracts the embedded Wintun driver next to the config
+// and points the DLL search path at it.
+func ensureWintunDLL(dir string) error {
+	var dll []byte
+	switch runtime.GOARCH {
+	case "amd64":
+		dll = wintunAMD64
+	case "arm64":
+		dll = wintunARM64
+	default:
+		return fmt.Errorf("unsupported architecture %s", runtime.GOARCH)
+	}
+	path := filepath.Join(dir, "wintun.dll")
+	if data, err := os.ReadFile(path); err != nil || len(data) != len(dll) {
+		if err := os.WriteFile(path, dll, 0o644); err != nil {
+			return fmt.Errorf("extract wintun.dll: %w", err)
+		}
+	}
+	kernel32 := syscall.NewLazyDLL("kernel32.dll")
+	setDllDirectory := kernel32.NewProc("SetDllDirectoryW")
+	dirPtr, err := syscall.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	r, _, callErr := setDllDirectory.Call(uintptr(unsafe.Pointer(dirPtr)))
+	if r == 0 {
+		return fmt.Errorf("SetDllDirectory: %v", callErr)
+	}
+	return nil
+}
+
+func runHidden(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s %s: %w (%s)", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// defaultRoute returns the current default gateway and interface index
+// for the given address family (4 or 6), before our split routes exist.
+func defaultRoute(family int) (gateway string, ifIndex string, err error) {
+	prefix := "0.0.0.0/0"
+	if family == 6 {
+		prefix = "::/0"
+	}
+	script := fmt.Sprintf(
+		"$r = Get-NetRoute -DestinationPrefix '%s' | Where-Object { $_.NextHop -ne '0.0.0.0' -and $_.NextHop -ne '::' } | Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1; if ($r) { \"$($r.NextHop) $($r.InterfaceIndex)\" }",
+		prefix)
+	out, err := runHidden("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+	if err != nil {
+		return "", "", err
+	}
+	fields := strings.Fields(strings.TrimSpace(out))
+	if len(fields) != 2 {
+		return "", "", fmt.Errorf("no IPv%d default route found", family)
+	}
+	return fields[0], fields[1], nil
+}
+
+// networkSetup holds everything needed to undo the routing changes.
+type networkSetup struct {
+	endpoint     string
+	endpointIsV6 bool
+	addedRoutes  [][]string // netsh args for each added route, for deletion
+}
+
+func (n *networkSetup) addRoute(logf func(string), args ...string) {
+	if _, err := runHidden("netsh", args...); err != nil {
+		logf("route warning: " + err.Error())
+		return
+	}
+	n.addedRoutes = append(n.addedRoutes, args)
+}
+
+func (n *networkSetup) teardown(logf func(string)) {
+	for _, args := range n.addedRoutes {
+		// args look like: interface ipv4 add route ... -> delete route
+		del := make([]string, len(args))
+		copy(del, args)
+		for i, a := range del {
+			if a == "add" {
+				del[i] = "delete"
+			}
+		}
+		if _, err := runHidden("netsh", del...); err != nil {
+			logf("route cleanup warning: " + err.Error())
+		}
+	}
+	n.addedRoutes = nil
+}
+
+// setupAdapter creates the Wintun adapter, assigns tunnel addresses and
+// DNS, and pins a host route to the MASQUE endpoint via the physical
+// gateway so the tunnel connection itself bypasses the tunnel. Split
+// default routes are added separately after the tunnel is up.
+func setupAdapter(cfg *engine.Config, opts engine.Options, dataDir string, logf func(string)) (*tunDevice, *networkSetup, error) {
+	if err := ensureWintunDLL(dataDir); err != nil {
+		return nil, nil, err
+	}
+	endpoint := engine.EndpointHost(cfg, opts)
+	endpointIsV6 := strings.Contains(endpoint, ":")
+	family := 4
+	if endpointIsV6 {
+		family = 6
+	}
+	gateway, ifIndex, err := defaultRoute(family)
+	if err != nil {
+		return nil, nil, err
+	}
+	logf(fmt.Sprintf("physical gateway %s (interface %s), endpoint %s", gateway, ifIndex, endpoint))
+
+	dev, err := tun.CreateTUN(adapterName, 1280)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create Wintun adapter (run as administrator?): %w", err)
+	}
+	td := &tunDevice{dev: dev}
+	ns := &networkSetup{endpoint: endpoint, endpointIsV6: endpointIsV6}
+	fail := func(err error) (*tunDevice, *networkSetup, error) {
+		ns.teardown(logf)
+		_ = td.Close()
+		return nil, nil, err
+	}
+
+	// Tunnel IPv4 address + DNS.
+	if _, err := runHidden("netsh", "interface", "ipv4", "set", "address",
+		"name="+adapterName, "static", cfg.IPv4, "255.255.255.255"); err != nil {
+		return fail(err)
+	}
+	_, _ = runHidden("netsh", "interface", "ipv4", "set", "dnsservers",
+		"name="+adapterName, "static", "1.1.1.1", "primary", "validate=no")
+	// Tunnel IPv6 address + DNS (best effort).
+	if cfg.IPv6 != "" {
+		if _, err := runHidden("netsh", "interface", "ipv6", "set", "address",
+			"interface="+adapterName, "address="+cfg.IPv6+"/128"); err != nil {
+			logf("ipv6 address warning: " + err.Error())
+		}
+		_, _ = runHidden("netsh", "interface", "ipv6", "set", "dnsservers",
+			"interface="+adapterName, "static", "2606:4700:4700::1111", "primary", "validate=no")
+	}
+
+	// Endpoint bypass host route via the physical gateway.
+	if endpointIsV6 {
+		ns.addRoute(logf, "interface", "ipv6", "add", "route",
+			"prefix="+endpoint+"/128", "interface="+ifIndex, "nexthop="+gateway, "metric=1", "store=active")
+	} else {
+		ns.addRoute(logf, "interface", "ipv4", "add", "route",
+			"prefix="+endpoint+"/32", "interface="+ifIndex, "nexthop="+gateway, "metric=1", "store=active")
+	}
+	return td, ns, nil
+}
+
+// addSplitRoutes routes all traffic into the tunnel via two /1 routes,
+// which win over the physical default route without replacing it.
+func (n *networkSetup) addSplitRoutes(cfg *engine.Config, logf func(string)) {
+	n.addRoute(logf, "interface", "ipv4", "add", "route",
+		"prefix=0.0.0.0/1", "interface="+adapterName, "nexthop="+cfg.IPv4, "metric=5", "store=active")
+	n.addRoute(logf, "interface", "ipv4", "add", "route",
+		"prefix=128.0.0.0/1", "interface="+adapterName, "nexthop="+cfg.IPv4, "metric=5", "store=active")
+	if cfg.IPv6 != "" && net.ParseIP(cfg.IPv6) != nil {
+		n.addRoute(logf, "interface", "ipv6", "add", "route",
+			"prefix=::/1", "interface="+adapterName, "nexthop="+cfg.IPv6, "metric=5", "store=active")
+		n.addRoute(logf, "interface", "ipv6", "add", "route",
+			"prefix=8000::/1", "interface="+adapterName, "nexthop="+cfg.IPv6, "metric=5", "store=active")
+	}
+}

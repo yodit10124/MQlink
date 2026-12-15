@@ -1,12 +1,22 @@
-# WARP MASQUE 安卓客户端
+# MQlink
 
-一个可以直接注册的 Cloudflare WARP MASQUE 协议安卓客户端：打开应用点
-「直接注册」就会自动向 Cloudflare 注册匿名账号、登记 MASQUE 设备密钥，
-然后点「连接」即可走隧道。不需要导入任何配置，也不需要先在电脑上注册。
+一个可以直接注册的 Cloudflare WARP MASQUE 协议客户端，支持安卓和
+Windows：打开应用点「直接注册」就会自动向 Cloudflare 注册匿名账号、
+登记 MASQUE 设备密钥，然后点「连接」即可走隧道。不需要导入任何配置，
+也不需要先在电脑上注册。
 
-## 使用
+## 使用（Windows）
 
-1. 安装 `warp-masque.apk`（Android 8.0 / API 26 以上，arm64 或 armv7）。
+1. 下载 `MQlink.exe`（x64；ARM64 设备用 `MQlink-arm64.exe`），双击运行，
+   按提示允许管理员权限（创建 Wintun 虚拟网卡和路由需要）。
+2. 点「直接注册」，再选协议（HTTP/2 / HTTP/3）和端点（IPv4 / IPv6），点「连接」。
+3. 关窗口会最小化到系统托盘，右键托盘图标可显示窗口或退出。
+4. 配置保存在 `%AppData%\MQlink\config.json`，Wintun 驱动内嵌在 exe 里，
+   首次连接时释放到同一目录。
+
+## 使用（安卓）
+
+1. 安装 `MQlink.apk`（Android 8.0 / API 26 以上，arm64 或 armv7）。
 2. 打开应用，点「直接注册」，等日志显示注册成功。
 3. 用「传输协议」按钮选 HTTP/2 (TCP) 或 HTTP/3 (QUIC)，用「端点」按钮选
    IPv4 或 IPv6 端点（选择会被记住；连接中切换在断开重连后生效）。

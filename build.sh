@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build warp-masque.apk:
+# Build MQlink.apk:
 #   gomobile bind (Go core -> android/libs/warpcore.aar)
 #   -> Gradle (Kotlin + Jetpack Compose / Material3 UI) assembleRelease
 #
@@ -50,7 +50,7 @@ if [ -x ./gradlew ]; then
 else
     gradle :android:assembleRelease "${GRADLE_ARGS[@]}"
 fi
-cp android/build/outputs/apk/release/android-release.apk "$ROOT/warp-masque.apk"
-"$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$ROOT/warp-masque.apk" | head -5
-ls -la "$ROOT/warp-masque.apk"
-echo "DONE: $ROOT/warp-masque.apk"
+cp android/build/outputs/apk/release/android-release.apk "$ROOT/MQlink.apk"
+"$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$ROOT/MQlink.apk" | head -5
+ls -la "$ROOT/MQlink.apk"
+echo "DONE: $ROOT/MQlink.apk"

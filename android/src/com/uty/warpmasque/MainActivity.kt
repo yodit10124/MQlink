@@ -243,7 +243,7 @@ private fun WarpScreen() {
             TopAppBar(
                 title = {
                     Column {
-                        Text("WARP MASQUE", fontWeight = FontWeight.Bold)
+                        Text("MQlink", fontWeight = FontWeight.Bold)
                         Text(
                             "Cloudflare WARP · CONNECT-IP · v${Warpcore.version()}",
                             style = MaterialTheme.typography.bodySmall,
