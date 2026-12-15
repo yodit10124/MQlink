@@ -14,7 +14,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 
-import warpcore.Warpcore;
+import mqlinkcore.Mqlinkcore;
 
 /**
  * Android VPN front-end for the Go MASQUE core. This service only builds
@@ -26,7 +26,7 @@ import warpcore.Warpcore;
  * the core's own connection to the MASQUE endpoint never loops back into
  * the tunnel.
  */
-public class WarpVpnService extends VpnService {
+public class MQlinkVpnService extends VpnService {
     static final String PREFS = "settings";
     static final String KEY_TRANSPORT = "transport";
     static final String KEY_IP_VERSION = "ip_version";
@@ -42,7 +42,7 @@ public class WarpVpnService extends VpnService {
     @Override
     public void onCreate() {
         super.onCreate();
-        Warpcore.setLogger(AppLog::add);
+        Mqlinkcore.setLogger(AppLog::add);
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(new NotificationChannel(
@@ -65,7 +65,7 @@ public class WarpVpnService extends VpnService {
     }
 
     private synchronized void startTunnel() {
-        if (Warpcore.isRunning()) {
+        if (Mqlinkcore.isRunning()) {
             updateNotification("已连接");
             return;
         }
@@ -77,7 +77,7 @@ public class WarpVpnService extends VpnService {
             return;
         }
         try {
-            JSONObject summary = new JSONObject(Warpcore.summary(config.getAbsolutePath()));
+            JSONObject summary = new JSONObject(Mqlinkcore.summary(config.getAbsolutePath()));
             String ipv4 = summary.optString("ipv4");
             String ipv6 = summary.optString("ipv6");
 
@@ -113,7 +113,7 @@ public class WarpVpnService extends VpnService {
                     + ("h3".equals(transport) ? "HTTP/3" : "HTTP/2")
                     + " · IPv" + ipVersion + "）…");
             // blocks until the first connection is up; takes ownership of fd
-            Warpcore.startTunnel(config.getAbsolutePath(), fd, transport, ipVersion);
+            Mqlinkcore.startTunnel(config.getAbsolutePath(), fd, transport, ipVersion);
             AppLog.add("已连接，流量走 WARP MASQUE");
             updateNotification("已连接 · " + ipv4);
         } catch (Exception e) {
@@ -124,8 +124,8 @@ public class WarpVpnService extends VpnService {
     }
 
     private synchronized void stopTunnel() {
-        if (Warpcore.isRunning()) {
-            Warpcore.stopTunnel();
+        if (Mqlinkcore.isRunning()) {
+            Mqlinkcore.stopTunnel();
             AppLog.add("已断开");
         }
     }

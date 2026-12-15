@@ -16,7 +16,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
-	"github.com/uty/warp-masque-android/core/internal/engine"
+	"github.com/uty/mqlink/core/internal/engine"
 )
 
 //go:embed assets/wintun-amd64.dll

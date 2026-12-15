@@ -1,4 +1,4 @@
-module github.com/uty/warp-masque-android/core
+module github.com/uty/mqlink/core
 
 go 1.26.0
 

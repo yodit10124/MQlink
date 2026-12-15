@@ -62,14 +62,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import warpcore.Warpcore
+import mqlinkcore.Mqlinkcore
 import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Warpcore.setLogger { message -> AppLog.add(message) }
+        Mqlinkcore.setLogger { message -> AppLog.add(message) }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -105,15 +105,15 @@ private fun WarpScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember {
-        context.getSharedPreferences(WarpVpnService.PREFS, Activity.MODE_PRIVATE)
+        context.getSharedPreferences(MQlinkVpnService.PREFS, Activity.MODE_PRIVATE)
     }
     val configFile = remember { File(context.filesDir, "config.json") }
 
     var transport by remember {
-        mutableStateOf(prefs.getString(WarpVpnService.KEY_TRANSPORT, "h2") ?: "h2")
+        mutableStateOf(prefs.getString(MQlinkVpnService.KEY_TRANSPORT, "h2") ?: "h2")
     }
     var ipVersion by remember {
-        mutableStateOf(prefs.getInt(WarpVpnService.KEY_IP_VERSION, 4))
+        mutableStateOf(prefs.getInt(MQlinkVpnService.KEY_IP_VERSION, 4))
     }
     var registered by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
@@ -125,8 +125,8 @@ private fun WarpScreen() {
     var showReregister by remember { mutableStateOf(false) }
 
     fun refresh() {
-        running = Warpcore.isRunning()
-        connected = Warpcore.isConnected()
+        running = Mqlinkcore.isRunning()
+        connected = Mqlinkcore.isConnected()
         logText = AppLog.text()
         if (!configFile.exists()) {
             registered = false
@@ -136,7 +136,7 @@ private fun WarpScreen() {
         registered = true
         val sb = StringBuilder()
         try {
-            val s = JSONObject(Warpcore.summary(configFile.absolutePath))
+            val s = JSONObject(Mqlinkcore.summary(configFile.absolutePath))
             sb.append("账号：").append(s.optString("account_type", "free"))
             val license = s.optString("license")
             if (license.isNotEmpty()) sb.append("（").append(license).append("）")
@@ -150,7 +150,7 @@ private fun WarpScreen() {
             sb.append("配置读取失败：").append(e.message)
         }
         try {
-            val stats = JSONObject(Warpcore.stats())
+            val stats = JSONObject(Mqlinkcore.stats())
             if (stats.optBoolean("running")) {
                 sb.append("\n流量：↑ ").append(humanBytes(stats.optLong("tx_bytes")))
                     .append("  ↓ ").append(humanBytes(stats.optLong("rx_bytes")))
@@ -169,8 +169,8 @@ private fun WarpScreen() {
     }
 
     fun startVpn() {
-        val intent = Intent(context, WarpVpnService::class.java)
-            .setAction(WarpVpnService.ACTION_START)
+        val intent = Intent(context, MQlinkVpnService::class.java)
+            .setAction(MQlinkVpnService.ACTION_START)
         context.startForegroundService(intent)
     }
 
@@ -199,7 +199,7 @@ private fun WarpScreen() {
         scope.launch {
             try {
                 val summary = withContext(Dispatchers.IO) {
-                    Warpcore.register(
+                    Mqlinkcore.register(
                         configFile.absolutePath,
                         "PC",
                         "${Build.MANUFACTURER} ${Build.MODEL}"
@@ -225,7 +225,7 @@ private fun WarpScreen() {
         scope.launch {
             try {
                 val summary = withContext(Dispatchers.IO) {
-                    Warpcore.applyLicense(configFile.absolutePath, license)
+                    Mqlinkcore.applyLicense(configFile.absolutePath, license)
                 }
                 AppLog.add("绑定成功：$summary（重新连接后生效）")
                 licenseInput = ""
@@ -245,7 +245,7 @@ private fun WarpScreen() {
                     Column {
                         Text("MQlink", fontWeight = FontWeight.Bold)
                         Text(
-                            "Cloudflare WARP · CONNECT-IP · v${Warpcore.version()}",
+                            "Cloudflare WARP · CONNECT-IP · v${Mqlinkcore.version()}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -293,7 +293,7 @@ private fun WarpScreen() {
                     onClick = {
                         if (transport != "h2") {
                             transport = "h2"
-                            prefs.edit().putString(WarpVpnService.KEY_TRANSPORT, "h2").apply()
+                            prefs.edit().putString(MQlinkVpnService.KEY_TRANSPORT, "h2").apply()
                             AppLog.add(
                                 "传输协议切换为 HTTP/2 (TCP)" +
                                     if (running) "，断开重连后生效" else ""
@@ -308,7 +308,7 @@ private fun WarpScreen() {
                     onClick = {
                         if (transport != "h3") {
                             transport = "h3"
-                            prefs.edit().putString(WarpVpnService.KEY_TRANSPORT, "h3").apply()
+                            prefs.edit().putString(MQlinkVpnService.KEY_TRANSPORT, "h3").apply()
                             AppLog.add(
                                 "传输协议切换为 HTTP/3 (QUIC/UDP)" +
                                     if (running) "，断开重连后生效" else ""
@@ -327,7 +327,7 @@ private fun WarpScreen() {
                     onClick = {
                         if (ipVersion != 4) {
                             ipVersion = 4
-                            prefs.edit().putInt(WarpVpnService.KEY_IP_VERSION, 4).apply()
+                            prefs.edit().putInt(MQlinkVpnService.KEY_IP_VERSION, 4).apply()
                             AppLog.add("端点切换为 IPv4" + if (running) "，断开重连后生效" else "")
                             refresh()
                         }
@@ -339,7 +339,7 @@ private fun WarpScreen() {
                     onClick = {
                         if (ipVersion != 6) {
                             ipVersion = 6
-                            prefs.edit().putInt(WarpVpnService.KEY_IP_VERSION, 6).apply()
+                            prefs.edit().putInt(MQlinkVpnService.KEY_IP_VERSION, 6).apply()
                             AppLog.add("端点切换为 IPv6" + if (running) "，断开重连后生效" else "")
                             refresh()
                         }
@@ -365,8 +365,8 @@ private fun WarpScreen() {
                 OutlinedButton(
                     onClick = {
                         context.startService(
-                            Intent(context, WarpVpnService::class.java)
-                                .setAction(WarpVpnService.ACTION_STOP)
+                            Intent(context, MQlinkVpnService::class.java)
+                                .setAction(MQlinkVpnService.ACTION_STOP)
                         )
                         refresh()
                     },

@@ -19,7 +19,7 @@ import (
 	. "github.com/lxn/walk/declarative"
 	"golang.org/x/sys/windows"
 
-	"github.com/uty/warp-masque-android/core/internal/engine"
+	"github.com/uty/mqlink/core/internal/engine"
 )
 
 //go:embed assets/icon.ico

@@ -13,7 +13,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/uty/warp-masque-android/core/internal/engine"
+	"github.com/uty/mqlink/core/internal/engine"
 )
 
 func main() {

@@ -63,13 +63,13 @@ Windows：打开应用点「直接注册」就会自动向 Cloudflare 注册匿�
 
 ```
 core/
-  warpcore/            gomobile 绑定的 API（Register/StartTunnel/…）
+  mqlinkcore/            gomobile 绑定的 API（Register/StartTunnel/…）
   internal/engine/     注册、MASQUE 拨号、capsule 编解码、TUN 转发与重连
   cmd/warptest/        桌面冒烟测试：注册新账号→连隧道→发 DNS 包验证回包
 android/
   AndroidManifest.xml
   build.gradle              Compose / Material3 依赖与签名配置
-  src/com/uty/warpmasque/   MainActivity.kt (Compose UI) / WarpVpnService / AppLog
+  src/com/uty/warpmasque/   MainActivity.kt (Compose UI) / MQlinkVpnService / AppLog
   res/                      图标等资源
 build.sh               gomobile 打核心 + Gradle 打 APK
 settings.gradle / build.gradle / gradlew   Gradle 工程

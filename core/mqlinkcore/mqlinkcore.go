@@ -1,13 +1,13 @@
-// Package warpcore is the gomobile-bound API used by the Android app.
+// Package mqlinkcore is the gomobile-bound API used by the Android app.
 // All functions are safe to call from any thread; Register, ApplyLicense
 // and StartTunnel do network I/O and must not be called on the UI thread.
-package warpcore
+package mqlinkcore
 
 import (
 	"errors"
 	"sync"
 
-	"github.com/uty/warp-masque-android/core/internal/engine"
+	"github.com/uty/mqlink/core/internal/engine"
 )
 
 // Logger receives human-readable tunnel events (connect, disconnect,

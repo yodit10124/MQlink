@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build MQlink.apk:
-#   gomobile bind (Go core -> android/libs/warpcore.aar)
+#   gomobile bind (Go core -> android/libs/mqlinkcore.aar)
 #   -> Gradle (Kotlin + Jetpack Compose / Material3 UI) assembleRelease
 #
 # Required tools (override via environment):
@@ -21,7 +21,7 @@ export ANDROID_NDK_HOME="$NDK"
 echo "== gomobile bind (arm64 + arm)"
 mkdir -p android/libs
 (cd core && gomobile bind -target=android/arm64,android/arm -androidapi 26 \
-    -o "$ROOT/android/libs/warpcore.aar" ./warpcore)
+    -o "$ROOT/android/libs/mqlinkcore.aar" ./mqlinkcore)
 
 echo "== signing key"
 mkdir -p "$ROOT/signing"
