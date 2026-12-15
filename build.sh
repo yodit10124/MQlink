@@ -24,9 +24,14 @@ mkdir -p android/libs
     -o "$ROOT/android/libs/warpcore.aar" ./warpcore)
 
 echo "== signing key"
-KEYSTORE="$ROOT/signing/debug.keystore"
 mkdir -p "$ROOT/signing"
-if [ ! -f "$KEYSTORE" ]; then
+if [ -f "$ROOT/signing/keystore.properties" ]; then
+    echo "using formal release key from signing/keystore.properties"
+    KEYSTORE=""
+else
+    KEYSTORE="$ROOT/signing/debug.keystore"
+fi
+if [ -n "$KEYSTORE" ] && [ ! -f "$KEYSTORE" ]; then
     keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
         -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
         -dname "CN=WARP MASQUE Debug,O=Uty,C=CN" >/dev/null 2>&1

@@ -85,8 +85,11 @@ export ANDROID_HOME=/path/to/android-sdk
 cd core && go test ./... && go run ./cmd/warptest -register -transport h2 -ip-version 4
 ```
 
-APK 用 `signing/debug.keystore` 签名（首次构建自动生成）。以后升级
-安装必须用同一把钥匙签名，删掉它重新生成的话需要先卸载旧版。
+APK 用正式 release 钥匙签名：`signing/release.keystore` + 密码文件
+`signing/keystore.properties`（都在 .gitignore 里，绝不提交）。没有这两个
+文件时（比如刚克隆的仓库）build.sh 会生成 debug 钥匙兜底构建，但签名不同、
+不能覆盖升级正式版。正式钥匙丢了就再也签不出能覆盖升级的包，务必备份。
+登记 Android 开发者验证时上传的公开证书是 `signing/release-cert.pem`。
 
 ## 已知限制
 
