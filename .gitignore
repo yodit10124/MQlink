@@ -1,0 +1,24 @@
+# Build outputs
+/build/
+android/build/
+android/libs/
+.gradle/
+local.properties
+*.apk
+*.aar
+*.idsig
+warp-masque-source.zip
+
+# Signing keys (never commit; build.sh generates one if missing)
+signing/
+*.keystore
+
+# Account configs contain private keys / access tokens
+config.json
+*-config.json
+
+# IDE
+.idea/
+*.iml
+
+.kotlin/

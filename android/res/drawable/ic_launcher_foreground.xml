@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- shield -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,22 L78,30 L78,52 C78,68 68,80 54,86 C40,80 30,68 30,52 L30,30 Z" />
+    <!-- bolt cutout in brand orange -->
+    <path
+        android:fillColor="#F6821F"
+        android:pathData="M58,36 L44,58 L52,58 L48,74 L64,50 L55,50 Z" />
+</vector>
