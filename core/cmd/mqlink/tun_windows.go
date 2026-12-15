@@ -12,8 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
-	"unsafe"
 
+	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/uty/mqlink/core/internal/engine"
@@ -53,8 +53,13 @@ func (d *tunDevice) WritePacket(pkt []byte) (int, error) {
 
 func (d *tunDevice) Close() error { return d.dev.Close() }
 
-// ensureWintunDLL extracts the embedded Wintun driver next to the config
-// and points the DLL search path at it.
+// ensureWintunDLL extracts the embedded Wintun driver next to the
+// executable: wireguard-go loads it with
+// LOAD_LIBRARY_SEARCH_APPLICATION_DIR|SYSTEM32, so SetDllDirectory and
+// the config directory do not work. If the exe directory is not
+// writable, fall back to preloading the DLL by full path from the
+// config directory (an already-loaded module satisfies the by-name
+// load).
 func ensureWintunDLL(dir string) error {
 	var dll []byte
 	switch runtime.GOARCH {
@@ -65,21 +70,23 @@ func ensureWintunDLL(dir string) error {
 	default:
 		return fmt.Errorf("unsupported architecture %s", runtime.GOARCH)
 	}
-	path := filepath.Join(dir, "wintun.dll")
-	if data, err := os.ReadFile(path); err != nil || len(data) != len(dll) {
-		if err := os.WriteFile(path, dll, 0o644); err != nil {
-			return fmt.Errorf("extract wintun.dll: %w", err)
+	write := func(path string) error {
+		if data, err := os.ReadFile(path); err == nil && len(data) == len(dll) {
+			return nil
+		}
+		return os.WriteFile(path, dll, 0o644)
+	}
+	if exe, err := os.Executable(); err == nil {
+		if err := write(filepath.Join(filepath.Dir(exe), "wintun.dll")); err == nil {
+			return nil
 		}
 	}
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
-	setDllDirectory := kernel32.NewProc("SetDllDirectoryW")
-	dirPtr, err := syscall.UTF16PtrFromString(dir)
-	if err != nil {
-		return err
+	path := filepath.Join(dir, "wintun.dll")
+	if err := write(path); err != nil {
+		return fmt.Errorf("extract wintun.dll: %w", err)
 	}
-	r, _, callErr := setDllDirectory.Call(uintptr(unsafe.Pointer(dirPtr)))
-	if r == 0 {
-		return fmt.Errorf("SetDllDirectory: %v", callErr)
+	if _, err := windows.LoadLibrary(path); err != nil {
+		return fmt.Errorf("load wintun.dll: %w", err)
 	}
 	return nil
 }
