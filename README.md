@@ -98,3 +98,7 @@ APK 用正式 release 钥匙签名：`signing/release.keystore` + 密码文件
 - 切换协议/端点在断开重连后生效，不会热切换正在跑的隧道。
 - 没有分应用代理、没有开机自启；系统「始终开启 VPN」可以正常拉起服务。
 - 非官方客户端，Cloudflare 随时可能调整注册 API 或端点行为。
+
+## 许可证
+
+[MIT](LICENSE)
