@@ -126,6 +126,10 @@ func defaultRoute(family int) (gateway string, ifIndex string, err error) {
 type networkSetup struct {
 	endpoint     string
 	endpointIsV6 bool
+	gateway4     string
+	ifIndex4     string
+	gateway6     string
+	ifIndex6     string
 	addedRoutes  [][]string // netsh args for each added route, for deletion
 }
 
@@ -180,6 +184,17 @@ func setupAdapter(cfg *engine.Config, opts engine.Options, dataDir string, logf 
 	}
 	td := &tunDevice{dev: dev}
 	ns := &networkSetup{endpoint: endpoint, endpointIsV6: endpointIsV6}
+	if family == 4 {
+		ns.gateway4, ns.ifIndex4 = gateway, ifIndex
+		if gw, idx, err := defaultRoute(6); err == nil {
+			ns.gateway6, ns.ifIndex6 = gw, idx
+		}
+	} else {
+		ns.gateway6, ns.ifIndex6 = gateway, ifIndex
+		if gw, idx, err := defaultRoute(4); err == nil {
+			ns.gateway4, ns.ifIndex4 = gw, idx
+		}
+	}
 	fail := func(err error) (*tunDevice, *networkSetup, error) {
 		ns.teardown(logf)
 		_ = td.Close()
@@ -226,5 +241,50 @@ func (n *networkSetup) addSplitRoutes(cfg *engine.Config, logf func(string)) {
 			"prefix=::/1", "interface="+adapterName, "nexthop="+cfg.IPv6, "metric=5", "store=active")
 		n.addRoute(logf, "interface", "ipv6", "add", "route",
 			"prefix=8000::/1", "interface="+adapterName, "nexthop="+cfg.IPv6, "metric=5", "store=active")
+	}
+}
+
+// addExclusionRoutes pins excluded subnets and resolved domain
+// addresses to the physical gateway so they bypass the tunnel. The
+// routes are more specific than the /1 split routes, so they win.
+func (n *networkSetup) addExclusionRoutes(ex *engine.Exclusions, logf func(string)) {
+	if ex.Empty() {
+		return
+	}
+	add := func(prefix string, is6 bool) {
+		if is6 {
+			if n.gateway6 == "" {
+				logf("排除 " + prefix + " 跳过：没有 IPv6 物理网关")
+				return
+			}
+			n.addRoute(logf, "interface", "ipv6", "add", "route",
+				"prefix="+prefix, "interface="+n.ifIndex6, "nexthop="+n.gateway6, "metric=1", "store=active")
+		} else {
+			if n.gateway4 == "" {
+				logf("排除 " + prefix + " 跳过：没有 IPv4 物理网关")
+				return
+			}
+			n.addRoute(logf, "interface", "ipv4", "add", "route",
+				"prefix="+prefix, "interface="+n.ifIndex4, "nexthop="+n.gateway4, "metric=1", "store=active")
+		}
+	}
+	for _, prefix := range ex.Prefixes() {
+		add(prefix.String(), prefix.Addr().Is6())
+		logf("排除网段直连：" + prefix.String())
+	}
+	for _, domain := range ex.Domains() {
+		ips, err := net.LookupIP(domain)
+		if err != nil {
+			logf("排除域名 " + domain + " 解析失败：" + err.Error())
+			continue
+		}
+		for _, ip := range ips {
+			if ip4 := ip.To4(); ip4 != nil {
+				add(ip4.String()+"/32", false)
+			} else {
+				add(ip.String()+"/128", true)
+			}
+		}
+		logf("排除域名直连：" + domain)
 	}
 }

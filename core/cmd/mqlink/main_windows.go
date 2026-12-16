@@ -6,11 +6,15 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +22,7 @@ import (
 	"github.com/lxn/walk"
 	. "github.com/lxn/walk/declarative"
 	"golang.org/x/sys/windows"
+	"golang.zx2c4.com/wireguard/tun/netstack"
 
 	"github.com/uty/mqlink/core/internal/engine"
 )
@@ -26,8 +31,10 @@ import (
 var iconICO []byte
 
 type settings struct {
-	Transport string `json:"transport"` // h2 | h3
-	IPVersion int    `json:"ip_version"`
+	Transport  string `json:"transport"` // h2 | h3
+	IPVersion  int    `json:"ip_version"`
+	Mode       string `json:"mode"` // tun | socks
+	Exclusions string `json:"exclusions"`
 }
 
 type app struct {
@@ -42,6 +49,9 @@ type app struct {
 	h3Radio     *walk.RadioButton
 	v4Radio     *walk.RadioButton
 	v6Radio     *walk.RadioButton
+	tunRadio    *walk.RadioButton
+	socksRadio  *walk.RadioButton
+	excludeEdit *walk.TextEdit
 	ni          *walk.NotifyIcon
 
 	dataDir    string
@@ -51,6 +61,7 @@ type app struct {
 	mu      sync.Mutex
 	tunnel  *engine.Tunnel
 	network *networkSetup
+	socks   *engine.SocksServer
 	busy    bool
 	quiting bool
 }
@@ -62,7 +73,7 @@ func main() {
 		}
 		return
 	}
-	a := &app{set: settings{Transport: "h2", IPVersion: 4}}
+	a := &app{set: settings{Transport: "h2", IPVersion: 4, Mode: "tun"}}
 	appData, err := os.UserConfigDir()
 	if err != nil {
 		appData = os.TempDir()
@@ -77,8 +88,8 @@ func main() {
 		AssignTo: &a.mw,
 		Title:    "MQlink",
 		Icon:     icon,
-		MinSize:  Size{Width: 520, Height: 560},
-		Size:     Size{Width: 520, Height: 560},
+		MinSize:  Size{Width: 520, Height: 680},
+		Size:     Size{Width: 520, Height: 680},
 		Layout:   VBox{},
 		Children: []Widget{
 			Label{AssignTo: &a.statusLabel, Text: "未连接"},
@@ -102,6 +113,16 @@ func main() {
 			Composite{
 				Layout: HBox{},
 				Children: []Widget{
+					Label{Text: "模式"},
+					RadioButton{AssignTo: &a.tunRadio, Text: "全局 TUN", OnClicked: func() { a.setMode("tun") }},
+					RadioButton{AssignTo: &a.socksRadio, Text: "SOCKS5 代理 (127.0.0.1:1080)", OnClicked: func() { a.setMode("socks") }},
+				},
+			},
+			Label{Text: "排除直连（每行一个网段或域名，如 192.168.0.0/16、example.com）"},
+			TextEdit{AssignTo: &a.excludeEdit, VScroll: true, MinSize: Size{Height: 70}},
+			Composite{
+				Layout: HBox{},
+				Children: []Widget{
 					PushButton{AssignTo: &a.registerBtn, Text: "直接注册", OnClicked: a.onRegister},
 					PushButton{AssignTo: &a.connectBtn, Text: "连接", OnClicked: a.onConnectToggle},
 				},
@@ -119,6 +140,9 @@ func main() {
 	a.h3Radio.SetChecked(a.set.Transport == "h3")
 	a.v4Radio.SetChecked(a.set.IPVersion != 6)
 	a.v6Radio.SetChecked(a.set.IPVersion == 6)
+	a.tunRadio.SetChecked(a.set.Mode != "socks")
+	a.socksRadio.SetChecked(a.set.Mode == "socks")
+	_ = a.excludeEdit.SetText(strings.ReplaceAll(a.set.Exclusions, "\n", "\r\n"))
 	a.refreshAccount()
 	a.setupTray(icon)
 
@@ -214,6 +238,9 @@ func (a *app) loadSettings() {
 	if a.set.IPVersion != 6 {
 		a.set.IPVersion = 4
 	}
+	if a.set.Mode != "socks" {
+		a.set.Mode = "tun"
+	}
 }
 
 func (a *app) saveSettings() {
@@ -225,6 +252,27 @@ func (a *app) setTransport(t string) {
 	a.set.Transport = t
 	a.saveSettings()
 	a.log("协议切换为 " + strings.ToUpper(t) + "，重连后生效")
+}
+
+func (a *app) setMode(m string) {
+	a.set.Mode = m
+	a.saveSettings()
+	if m == "socks" {
+		a.log("模式切换为 SOCKS5 代理，重连后生效")
+	} else {
+		a.log("模式切换为全局 TUN，重连后生效")
+	}
+}
+
+func (a *app) exclusions() *engine.Exclusions {
+	text := strings.ReplaceAll(a.excludeEdit.Text(), "\r\n", "\n")
+	a.set.Exclusions = text
+	a.saveSettings()
+	ex, bad := engine.ParseExclusions(text)
+	for _, entry := range bad {
+		a.log("排除条目无法识别，已忽略：" + entry)
+	}
+	return ex
 }
 
 func (a *app) setIPVersion(v int) {
@@ -326,7 +374,12 @@ func (a *app) connect() {
 		return
 	}
 	opts := engine.Options{Transport: a.set.Transport, IPVersion: a.set.IPVersion}
-	a.log(fmt.Sprintf("正在连接（%s，IPv%d 端点）…", strings.ToUpper(opts.Transport), opts.IPVersion))
+	ex := a.exclusions()
+	if a.set.Mode == "socks" {
+		a.connectSocks(cfg, opts, ex)
+		return
+	}
+	a.log(fmt.Sprintf("正在连接（全局 TUN，%s，IPv%d 端点）…", strings.ToUpper(opts.Transport), opts.IPVersion))
 	dev, ns, err := setupAdapter(cfg, opts, a.dataDir, a.log)
 	if err != nil {
 		a.log("网卡/路由准备失败：" + err.Error())
@@ -338,6 +391,7 @@ func (a *app) connect() {
 		a.log("连接失败：" + err.Error())
 		return
 	}
+	ns.addExclusionRoutes(ex, a.log)
 	ns.addSplitRoutes(cfg, a.log)
 	a.mu.Lock()
 	a.tunnel = tunnel
@@ -357,9 +411,14 @@ func (a *app) disconnect() {
 	a.mu.Lock()
 	tunnel := a.tunnel
 	ns := a.network
+	socks := a.socks
 	a.tunnel = nil
 	a.network = nil
+	a.socks = nil
 	a.mu.Unlock()
+	if socks != nil {
+		_ = socks.Close()
+	}
 	if ns != nil {
 		ns.teardown(a.log)
 	}
@@ -410,4 +469,77 @@ func humanBytes(v any) string {
 	default:
 		return fmt.Sprintf("%.0f B", f)
 	}
+}
+
+// connectSocks runs the tunnel over a userspace netstack and exposes
+// it as a local SOCKS5 proxy; excluded destinations dial direct.
+func (a *app) connectSocks(cfg *engine.Config, opts engine.Options, ex *engine.Exclusions) {
+	a.log(fmt.Sprintf("正在连接（SOCKS5 模式，%s，IPv%d 端点）…", strings.ToUpper(opts.Transport), opts.IPVersion))
+	localAddrs := []netip.Addr{netip.MustParseAddr(cfg.IPv4)}
+	dnsServers := []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+	if cfg.IPv6 != "" {
+		if addr, err := netip.ParseAddr(cfg.IPv6); err == nil {
+			localAddrs = append(localAddrs, addr)
+			dnsServers = append(dnsServers, netip.MustParseAddr("2606:4700:4700::1111"))
+		}
+	}
+	dev, stack, err := netstack.CreateNetTUN(localAddrs, dnsServers, 1280)
+	if err != nil {
+		a.log("netstack 创建失败：" + err.Error())
+		return
+	}
+	tunnel, err := engine.StartTunnelDevice(cfg, &tunDevice{dev: dev}, opts, a.log)
+	if err != nil {
+		a.log("连接失败：" + err.Error())
+		return
+	}
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, portStr, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		port, _ := strconv.Atoi(portStr)
+		if ex.MatchHost(host) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil {
+			addrs, lookupErr := stack.LookupHost(host)
+			if lookupErr != nil || len(addrs) == 0 {
+				return nil, fmt.Errorf("resolve %s: %v", host, lookupErr)
+			}
+			ip, err = netip.ParseAddr(addrs[0])
+			if err != nil {
+				return nil, err
+			}
+			if ex.MatchIP(ip) {
+				var d net.Dialer
+				return d.DialContext(ctx, network, net.JoinHostPort(ip.String(), portStr))
+			}
+		}
+		target := netip.AddrPortFrom(ip, uint16(port))
+		if network == "udp" {
+			return stack.DialUDPAddrPort(netip.AddrPort{}, target)
+		}
+		return stack.DialContextTCPAddrPort(ctx, target)
+	}
+	socks, err := engine.StartSocksServer("127.0.0.1:1080", dial, a.log)
+	if err != nil {
+		tunnel.Stop()
+		a.log("SOCKS5 监听失败（1080 端口被占用？）：" + err.Error())
+		return
+	}
+	a.mu.Lock()
+	a.tunnel = tunnel
+	a.socks = socks
+	a.mu.Unlock()
+	a.mw.Synchronize(func() {
+		_ = a.statusLabel.SetText("已连接（SOCKS5 127.0.0.1:1080）")
+		_ = a.connectBtn.SetText("断开")
+		if a.ni != nil {
+			_ = a.ni.SetToolTip("MQlink · SOCKS5 已连接")
+		}
+	})
+	a.log("SOCKS5 代理已启动：127.0.0.1:1080，排除条目直连")
 }
